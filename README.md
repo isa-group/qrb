@@ -25,8 +25,9 @@ Feature, Objective, Constraint, ...) is documented in [CONTEXT.md](CONTEXT.md).
 
 ## Artifact evaluation (ICSOC 2026)
 
-This repository is the artifact of _Quantum Resource Selection as a QoS-Aware
-Composition Problem_ (ICSOC 2026). Every result in the paper can be checked
+This repository is the artifact of [_Quantum Resource Selection as a QoS-Aware
+Composition Problem_](https://link.springer.com/chapter/10.1007/978-981-92-8606-5_18)
+(ICSOC 2026). Every result in the paper can be checked
 **offline, in about a minute, with no credentials**:
 
 ```bash
@@ -245,8 +246,11 @@ If you use this artifact, please cite:
   series    = {Lecture Notes in Computer Science},
   publisher = {Springer},
   year      = {2026},
+  doi       = {10.1007/978-981-92-8606-5_18},
 }
 ```
+
+Paper: [10.1007/978-981-92-8606-5_18](https://link.springer.com/chapter/10.1007/978-981-92-8606-5_18)
 
 Archived artifact: [10.5281/zenodo.21442195](https://doi.org/10.5281/zenodo.21442195)
 (concept DOI, always resolves to the latest version).

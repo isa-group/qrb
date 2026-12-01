@@ -37,4 +37,6 @@ preferred-citation:
   publisher:
     name: Springer
   year: 2026
-  notes: "Lecture Notes in Computer Science (LNCS). In press."
+  doi: 10.1007/978-981-92-8606-5_18
+  url: "https://link.springer.com/chapter/10.1007/978-981-92-8606-5_18"
+  notes: "Lecture Notes in Computer Science (LNCS)."
