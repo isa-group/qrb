@@ -4,12 +4,13 @@
 # network call is made (the startup hook only runs under a server). The API's own content
 # (Quickstart, tags, summaries, errors) comes from qrb_api/docs.py; this script adds:
 #   - real request and response examples from fixtures/ (values exactly as the API returned them);
-#   - `servers`, from NEXT_PUBLIC_QRB_API (default http://localhost:8000), so every code sample
-#     points at the API this site talks to.
+#   - `servers`, from QRB_DOCS_API_URL (default https://qbinder.score.us.es/api, the public API),
+#     so every code sample points at an absolute URL a reader can call. Set it to
+#     http://localhost:8000 to try the docs against a local apps/api.
 # Needs `uv sync --all-packages` at the repo root.
 set -eu
 cd "$(dirname "$0")/.."
-QRB_API_URL="${NEXT_PUBLIC_QRB_API:-http://localhost:8000}" uv run --project ../.. python -c '
+QRB_API_URL="${QRB_DOCS_API_URL:-https://qbinder.score.us.es/api}" uv run --project ../.. python -c '
 import json, os, sys
 from pathlib import Path
 from qrb_api.main import app

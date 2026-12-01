@@ -23,6 +23,8 @@ import selectFidelityFirst from "@/fixtures/select-preset-fidelity-first.json";
 // ---------- content (source: .impeccable/briefs/landing-copy.md) ----------
 
 const DOI = "10.5281/zenodo.21442195";
+const PAPER_URL =
+  "https://link.springer.com/chapter/10.1007/978-981-92-8606-5_18";
 const REPO = "https://github.com/isa-group/qrb";
 
 const STEPS = [
@@ -123,7 +125,7 @@ const BIB_PAPER = `@inproceedings{romeroflores2026qrs,
   series    = {Lecture Notes in Computer Science},
   publisher = {Springer},
   year      = {2026},
-  note      = {In press}
+  doi       = {10.1007/978-981-92-8606-5_18}
 }`;
 
 const BIB_ARTIFACT = `@misc{romeroflores2026qrs_artifact,
@@ -518,7 +520,7 @@ export default function LandingPage() {
           <SectionHead
             id="cite"
             title="Cite QRB"
-            lead="Paper in press (LNCS); volume and pages to follow."
+            lead="Published in the ICSOC 2026 proceedings (Springer LNCS)."
           />
           <div className={styles.cite} data-reveal>
             <Code code={BIB_PAPER} label="The paper" />
@@ -531,14 +533,12 @@ export default function LandingPage() {
             >
               Artifact on Zenodo
             </a>
-            <span
+            <a
               className="btn btn-secondary button-md"
-              role="link"
-              aria-disabled="true"
-              title="Available once the paper is published"
+              href={PAPER_URL}
             >
-              Read the paper (in press)
-            </span>
+              Read the paper
+            </a>
             <p className="caption-2 muted">
               DOI {DOI}. GitHub also offers “Cite this repository” from
               CITATION.cff.
@@ -566,7 +566,7 @@ export default function LandingPage() {
             <img className={styles.footerMark} src="/brand/qrb-lockup-mono-white.svg" alt="" width={73} height={24} />
             <p>
               <span className="soft">QRB, Quantum Resource Binder</span> · SCORE
-              Lab, Universidad de Sevilla · ICSOC 2026 (LNCS, in press)
+              Lab, Universidad de Sevilla · ICSOC 2026 (LNCS)
             </p>
           </div>
           <ul className={styles.footerLinks}>

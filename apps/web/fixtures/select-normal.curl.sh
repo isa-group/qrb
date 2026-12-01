@@ -1,7 +1,7 @@
 #!/bin/sh
 # Exact request body used to produce select-normal.json (frozen snapshot, live=false).
-# QRB_API defaults to a local apps/api.
-curl -sS -X POST "${QRB_API:-http://localhost:8000}/select" \
+# QRB_API defaults to the public API; set QRB_API=http://localhost:8000 for a local apps/api.
+curl -sS -X POST "${QRB_API:-https://qbinder.score.us.es/api}/select" \
   -H "Content-Type: application/json" \
   --data-binary @- <<'JSON'
 {

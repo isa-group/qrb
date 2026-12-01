@@ -17,7 +17,7 @@ provider charges.
 No sign-in is needed. Set `QRB_API` to the API's base URL and bind the 3 qubit GHZ circuit:
 
 ```sh
-curl -sS -X POST "${QRB_API:-http://localhost:8000}/select" \\
+curl -sS -X POST "${QRB_API:-https://qbinder.score.us.es/api}/select" \\
   -H "Content-Type: application/json" \\
   --data-binary @- <<'JSON'
 {
