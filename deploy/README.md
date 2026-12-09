@@ -54,7 +54,7 @@ internal network ─ :3443 ─ proxy ─ grafana ─┬─ prometheus ─┬─ 
 4. **Open** `https://192.168.20.48:3443` (the VM's private IP; the public address forwards only 80/443) over the VPN and accept the certificate warning once (the certificate names the domain, not the IP). Set `GRAFANA_ROOT_URL` to that URL. If pages hang over the VPN, the tunnel is dropping full-size packets: ask IT for MSS clamping, or meanwhile lower your VPN interface MTU (`sudo ifconfig utunN mtu 1200` on macOS).
    Sign in as `admin` with `GRAFANA_ADMIN_PASSWORD`. Without the VPN port: `ssh -L 3002:127.0.0.1:3002 <vps>` and open `http://localhost:3002`.
 
-The **QRB overview** dashboard shows request rate by status, p95 latency per route, 429s and 5xx per minute, how old the queue data and each QPU's calibration are, units used per day, and host CPU, memory and disk. Prometheus keeps 30 days (`PROMETHEUS_RETENTION`).
+The **QRB overview** dashboard starts with a health strip (scrape targets, success rate, latency, 429s, queue data age, operational QPUs), then has a section each for traffic and latency per route, limits and accounts, binding decisions (outcomes, selected QPUs, solver time, objective weights), and the QPU catalog and poller (queues, availability, calibration freshness). Collapsed rows at the bottom cover the gateway process, Postgres and the host. The Route and Provider variables filter the panels, and gateway restarts are marked on every graph. Prometheus keeps 30 days (`PROMETHEUS_RETENTION`).
 
 Check that nothing leaked: `curl -s -o /dev/null -w '%{http_code}' https://<host>/metrics` and `.../api/metrics` both answer 404, and from outside the university `curl -m 5 https://<host>:3443` does not connect.
 

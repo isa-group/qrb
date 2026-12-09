@@ -8,6 +8,9 @@ datasources:
     url: http://prometheus:9090
     isDefault: true
     editable: false
+    jsonData:
+      # Same as scrape_interval in prometheus.yml, so $__rate_interval always spans 4 scrapes.
+      timeInterval: 30s
 
   # Read-only role (deploy/monitoring/roles.sql): catalog, activity and quota tables only.
   - name: QRB Postgres
