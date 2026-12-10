@@ -3,7 +3,7 @@
  *
  * Who gets in (`guard`, every route), each failure a plain 404 so nothing reveals that the
  * routes exist:
- * 1. A browser session only (GitHub or ORCID sign-in): a request carrying `x-api-key` is
+ * 1. A browser session only (GitHub, ORCID or SCORETech sign-in): a request carrying `x-api-key` is
  *    refused, even an admin's key.
  * 2. The session user is an admin: `user.role` is `admin` (Better Auth's admin plugin) or the id
  *    is in `QRB_ADMIN_USER_IDS` (bootstrap).
@@ -228,7 +228,8 @@ export function adminRoutes(opts: AdminOptions) {
       banned: !!row.banned,
       banReason: row.banned ? (row.banReason ?? null) : null,
       banExpires: row.banned ? isoOrNull(row.banExpires) : null,
-      // Provider account ids are public profile ids (GitHub numeric id, ORCID iD).
+      // Provider account ids are public profile ids (GitHub numeric id, ORCID iD) or an opaque
+      // SCORETech `sub`.
       accounts: accounts.rows.map((a) => ({ provider: a.providerId, accountId: a.accountId, linkedAt: isoOrNull(a.createdAt) })),
       sessions: sessions.rows.map((s) => ({
         id: s.id,

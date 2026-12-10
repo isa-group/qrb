@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { readJsonBody } from "./body";
 import { createForward, createUpstream, type ForwardOptions, type GatewayEnv } from "./forward";
 import { bindRoutes } from "./binds";
-import { AUTH_BASE_PATH, KEYS_PATH, authGetter, authHandler, identifyByIp, keyRoutes, sessionUser, withApiKey, type AuthSource } from "./auth";
+import { AUTH_BASE_PATH, KEYS_PATH, authGetter, authHandler, identifyByIp, keyRoutes, providersHandler, sessionUser, withApiKey, type AuthSource } from "./auth";
 import { authFromEnv } from "./auth/from-env";
 import type { Database } from "./db";
 import { limitsConfig, limitsConfigFromEnv, type LimitsOverrides } from "./limits/config";
@@ -38,7 +38,7 @@ export interface AppOptions extends ForwardOptions {
  * The gateway: the only public entry to the Python API, mounted at `/api/*`.
  *
  * Who is calling (in this order): an API key (`x-api-key`, its owner), a
- * signed-in session (GitHub or ORCID), else the client IP (`ip:<address>`).
+ * signed-in session (GitHub, ORCID or SCORETech), else the client IP (`ip:<address>`).
  * Nothing requires sign-in: the website calls the API without a key and is
  * limited per IP address; a key gives its owner a larger quota of their own.
  *
@@ -68,7 +68,11 @@ export function createApp(opts: AppOptions = {}) {
 
   app.get("/api/health", openRoute, (c) => c.json({ status: "ok" }));
 
-  // Better Auth: sign-in (GitHub, ORCID), callbacks, session, link/unlink.
+  // Enabled sign-in providers, for the website's /signin. Before the catch-all
+  // (Better Auth has no route at this path).
+  app.get(`${AUTH_BASE_PATH}/providers`, openRoute, providersHandler(getAuth));
+
+  // Better Auth: sign-in (GitHub, ORCID, SCORETech when configured), callbacks, session, link/unlink.
   app.on(["GET", "POST"], `${AUTH_BASE_PATH}/*`, authHandler(getAuth));
 
   // Identity: `withKey` (API key, replaces any session identity; 401 if invalid)

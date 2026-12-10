@@ -176,8 +176,10 @@ API at `/api/*` and the website at `/`, and it decides who may call what:
 
 - Keyless callers, the website included, share a daily budget per IP address
   (50 units; a resolve costs 1, or 5 when it fetches fresh provider data).
-- Signing in with GitHub or ORCID lets a user create API keys (`POST /api/keys`);
-  requests with `x-api-key` draw on that account's budget (200 units).
+- Signing in with GitHub, ORCID or, when configured, SCORETech Identity (the
+  SCORE group's OpenID Connect sign-in) lets a user create API keys
+  (`POST /api/keys`); requests with `x-api-key` draw on that account's budget
+  (200 units). `GET /api/auth/providers` lists the enabled providers.
 - Burst and per-IP rate limits, `X-Quota-*` headers, `GET /api/usage`, and a
   log-only rollout mode (`QRB_LIMITS_MODE=log`).
 

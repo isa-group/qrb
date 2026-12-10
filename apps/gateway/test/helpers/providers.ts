@@ -1,5 +1,6 @@
 /**
- * Shared test helpers: GitHub and ORCID mocked at the HTTP level, a cookie jar
+ * Shared test helpers: GitHub, ORCID and SCORETech Identity (a fake Keycloak)
+ * mocked at the HTTP level, a cookie jar
  * and browser-style OAuth round trips (used by auth and anonymous tests).
  *
  * Better Auth's providers call the global `fetch` (token exchange, GitHub
@@ -27,6 +28,10 @@ export const ORIGIN = "http://gateway.test";
  */
 export const BEHIND_PROXY = { clientAddress: () => "127.0.0.1" } as const;
 export const ORCID = "https://sandbox.orcid.org";
+/** Test Keycloak realm standing in for SCORETech Identity. */
+export const SCORETECH = "https://identity.test/identity/auth/realms/score";
+export const SCORETECH_OIDC = `${SCORETECH}/protocol/openid-connect`;
+const SCORETECH_CLIENT = { clientId: "qrb-test", clientSecret: "scoretech-secret" };
 
 export const baseConfig: AuthConfig = {
   baseURL: ORIGIN,
@@ -35,13 +40,27 @@ export const baseConfig: AuthConfig = {
   trustedOrigins: [ORIGIN],
   github: { clientId: "gh-client", clientSecret: "gh-secret" },
   orcid: { clientId: "APP-TEST", clientSecret: "orcid-secret", issuer: ORCID },
+  scoretech: { ...SCORETECH_CLIENT, issuer: SCORETECH },
 };
 
 // --- fake providers ---------------------------------------------------------
 
 export type GithubIdentity = { provider: "github"; id: number; login: string; email?: string; verified?: boolean };
 export type OrcidIdentity = { provider: "orcid"; sub: string; name: string; email?: string; email_verified?: unknown };
-export type Identity = GithubIdentity | OrcidIdentity;
+export type ScoretechIdentity = {
+  provider: "scoretech";
+  sub: string;
+  name?: string;
+  given_name?: string;
+  family_name?: string;
+  preferred_username?: string;
+  email?: string;
+  email_verified?: unknown;
+};
+export type Identity = GithubIdentity | OrcidIdentity | ScoretechIdentity;
+
+/** Token requests the fake Keycloak saw (form fields and Basic credentials), newest last. */
+export const scoretechTokenRequests: { basic: string | null; form: Record<string, string> }[] = [];
 
 export const identities = new Map<string, Identity>();
 export const unexpected: string[] = [];
@@ -104,6 +123,36 @@ export async function fakeProviders(input: string | URL | Request, init?: Reques
     if (who.email_verified !== undefined) body.email_verified = who.email_verified;
     return json(body);
   }
+  if (key === `POST ${SCORETECH_OIDC}/token`) {
+    // Keycloak with a confidential client: client_secret_basic, PKCE S256.
+    const form = Object.fromEntries(new URLSearchParams(await req.text()));
+    const authz = req.headers.get("authorization") ?? "";
+    const basic = /^Basic /i.test(authz) ? atob(authz.slice(6)) : null;
+    scoretechTokenRequests.push({ basic, form });
+    const [id, secret] = (basic ?? "").split(":").map((s) => decodeURIComponent(s));
+    if (id !== SCORETECH_CLIENT.clientId || secret !== SCORETECH_CLIENT.clientSecret) {
+      return json({ error: "invalid_client" }, 401);
+    }
+    const who = identities.get(form.code ?? "");
+    if (who?.provider !== "scoretech" || !form.code_verifier) return json({ error: "invalid_grant" }, 400);
+    // A forged id_token: the gateway must take identity from userinfo only.
+    const forged = `e30.${btoa(JSON.stringify({ sub: "forged-sub", email: "victim@example.org", email_verified: true }))}.x`;
+    return json({
+      access_token: `st-${form.code}`,
+      token_type: "Bearer",
+      expires_in: 300,
+      refresh_token: "st-refresh",
+      scope: "openid profile email",
+      id_token: forged,
+    });
+  }
+  if (key === `GET ${SCORETECH_OIDC}/userinfo`) {
+    const who = identityFromBearer(req, "st-");
+    if (who?.provider !== "scoretech") return json({ error: "invalid_token" }, 401);
+    const { provider: _, ...claims } = who;
+    // Absent claims are omitted, as Keycloak does.
+    return json(Object.fromEntries(Object.entries(claims).filter(([, v]) => v !== undefined)));
+  }
   unexpected.push(key);
   throw new Error(`unexpected outbound request: ${key}`);
 }
@@ -162,7 +211,7 @@ export async function call(
  * Full browser-style OAuth round trip: start (sign-in or link), then hit the
  * callback with the code the fake provider will accept.
  */
-export async function oauth(app: App, jar: Jar, provider: "github" | "orcid", code: string, mode: "sign-in" | "link" = "sign-in", origin = ORIGIN) {
+export async function oauth(app: App, jar: Jar, provider: "github" | "orcid" | "scoretech", code: string, mode: "sign-in" | "link" = "sign-in", origin = ORIGIN) {
   const start = await call(app, jar, "POST", mode === "link" ? "/link-social" : "/sign-in/social", { provider, callbackURL: "/done", errorCallbackURL: "/oauth-error" }, { origin });
   expect(start.status).toBe(200);
   const { url } = (await start.json()) as { url: string };
@@ -204,3 +253,5 @@ export const github = (code: string, id: number, email?: string, verified?: bool
   identities.set(code, { provider: "github", id, login: `gh${id}`, email, verified });
 export const orcid = (code: string, sub: string, email?: string, email_verified?: unknown) =>
   identities.set(code, { provider: "orcid", sub, name: `Researcher ${sub}`, email, email_verified });
+export const scoretech = (code: string, sub: string, email?: string, email_verified?: unknown, extra: Partial<ScoretechIdentity> = {}) =>
+  identities.set(code, { provider: "scoretech", sub, name: `Member ${sub}`, preferred_username: `m-${sub}`, email, email_verified, ...extra });

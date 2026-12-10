@@ -6,7 +6,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { OrcidMark } from "@/components/orcid-mark";
-import { getUsage, signIn, useAccount, type Provider } from "@/lib/auth";
+import { ScoretechMark } from "@/components/scoretech-mark";
+import { getProviders, getUsage, signIn, useAccount, type Provider } from "@/lib/auth";
 
 import styles from "./account.module.css";
 
@@ -17,16 +18,39 @@ function errorText(code: string): string {
   return `Sign-in did not complete (${code.replace(/_/g, " ")}). Try again.`;
 }
 
-const PROVIDERS: { id: Provider; label: string; icon: React.ReactNode; shares: string }[] = [
-  { id: "github", label: "Continue with GitHub", icon: <GithubLogo size={16} weight="fill" aria-hidden />, shares: "your public profile and email address" },
-  { id: "orcid", label: "Continue with ORCID", icon: <OrcidMark />, shares: "your ORCID iD and name" },
+type ProviderInfo = { id: Provider; name: string; label: string; icon: React.ReactNode; shares: string };
+
+const PROVIDERS: ProviderInfo[] = [
+  { id: "github", name: "GitHub", label: "Continue with GitHub", icon: <GithubLogo size={16} weight="fill" aria-hidden />, shares: "your public profile and email address" },
+  { id: "orcid", name: "ORCID", label: "Continue with ORCID", icon: <OrcidMark />, shares: "your ORCID iD and name" },
+  {
+    id: "scoretech",
+    name: "SCORETech",
+    label: "Continue with SCORETech",
+    icon: <ScoretechMark />,
+    shares: "your SCORETech name and email address",
+  },
 ];
+
+/** "A from GitHub, or B from ORCID" / "A from GitHub, B from ORCID, or C from SCORETech". */
+function sharesSentence(list: ProviderInfo[]): string {
+  const parts = list.map((p) => `${p.shares} from ${p.name}`);
+  if (parts.length < 2) return parts.join("");
+  return `${parts.slice(0, -1).join(", ")}, or ${parts.at(-1)}`;
+}
 
 export function SignIn() {
   const account = useAccount();
   const [busy, setBusy] = useState<Provider | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [anonQuota, setAnonQuota] = useState<number | null>(null);
+  // Enabled providers from the gateway; null until known.
+  const [enabled, setEnabled] = useState<Provider[] | null>(null);
+  const shown = enabled ? PROVIDERS.filter((p) => enabled.includes(p.id)) : null;
+
+  useEffect(() => {
+    void getProviders().then(setEnabled);
+  }, []);
 
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get("error");
@@ -58,10 +82,12 @@ export function SignIn() {
         An account gives you an API key with a daily budget of its own. Binding and browsing the catalog work without one.
       </p>
 
-      {account.status === "loading" && (
+      {(account.status === "loading" || (account.status === "signed-out" && !shown)) && (
         <div className={styles.providers} aria-busy="true" aria-label="Loading">
-          <span className={styles.sk} />
-          <span className={styles.sk} />
+          {/* One per button: three only once the gateway has listed SCORETech. */}
+          {Array.from({ length: shown?.length ?? 2 }, (_, i) => (
+            <span key={i} className={styles.sk} />
+          ))}
         </div>
       )}
 
@@ -80,10 +106,10 @@ export function SignIn() {
         </div>
       )}
 
-      {account.status === "signed-out" && (
+      {account.status === "signed-out" && shown && (
         <>
           <div className={styles.providers}>
-            {PROVIDERS.map((p) => (
+            {shown.map((p) => (
               <button
                 key={p.id}
                 type="button"
@@ -103,7 +129,7 @@ export function SignIn() {
             </p>
           )}
           <ul className={`${styles.facts} body-6 soft`}>
-            <li>QRB receives {PROVIDERS[0].shares} from GitHub, or {PROVIDERS[1].shares} from ORCID, and uses them only to identify your account.</li>
+            <li>QRB receives {sharesSentence(shown)}, and uses them only to identify your account.</li>
             <li>
               Without an account, this site and calls without a key share{" "}
               {anonQuota !== null ? `${anonQuota} units` : "a budget"} a day per IP address.

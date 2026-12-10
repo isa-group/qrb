@@ -32,7 +32,7 @@ import { linkedProviders, RequestError, signIn, useAccount, type Provider } from
 import account from "../account/account.module.css";
 import styles from "./admin.module.css";
 
-const PROVIDER_NAME: Record<string, string> = { github: "GitHub", orcid: "ORCID" };
+const PROVIDER_NAME: Record<string, string> = { github: "GitHub", orcid: "ORCID", scoretech: "SCORETech" };
 const TABS = ["Users", "Overview", "Catalog", "Audit"] as const;
 type Tab = (typeof TABS)[number];
 
@@ -448,7 +448,7 @@ function Users({ me, run }: { me: string; run: Run }) {
           className={styles.searchInput}
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Name, email, user id, GitHub id or ORCID iD"
+          placeholder="Name, email, user id, GitHub id, ORCID iD or SCORETech id"
           aria-label="Search accounts"
         />
         <button type="submit" className="btn btn-secondary button-sm">
@@ -693,7 +693,7 @@ export function Admin() {
         if (e instanceof RequestError && e.status === 404) setDenied(true);
       });
     linkedProviders()
-      .then((p) => setProviders(p.filter((x): x is Provider => x === "github" || x === "orcid")))
+      .then((p) => setProviders(p.filter((x): x is Provider => x === "github" || x === "orcid" || x === "scoretech")))
       .catch(() => undefined);
     // Re-render each minute so the "changes allowed until" notice turns into the sign-in prompt.
     const t = window.setInterval(() => tick((n) => n + 1), 60_000);

@@ -23,6 +23,14 @@ export interface AuthConfig {
     issuer: string;
   };
   /**
+   * SCORETech Identity (Keycloak), optional: set only when both
+   * `SCORETECH_CLIENT_ID` and `SCORETECH_CLIENT_SECRET` are.
+   */
+  scoretech?: OAuthClient & {
+    /** Keycloak realm URL, e.g. `https://identity.score.us.es/identity/auth/realms/score`. */
+    issuer: string;
+  };
+  /**
    * Better Auth user ids that are admins regardless of `user.role` (`QRB_ADMIN_USER_IDS`), to
    * bootstrap the first admin. Further admins are promoted from the admin page.
    */
@@ -35,6 +43,15 @@ const DEV_SECRET = "qrb-dev-only-insecure-better-auth-secret-do-not-use";
 const DEV_BASE_URL = "http://localhost:3001";
 export const ORCID_PRODUCTION = "https://orcid.org";
 export const ORCID_SANDBOX = "https://sandbox.orcid.org";
+export const SCORETECH_PRODUCTION = "https://identity.score.us.es/identity/auth/realms/score";
+
+/** Sign-in provider ids, in display order. */
+export type ProviderId = "github" | "orcid" | "scoretech";
+
+/** The sign-in providers this configuration enables, in display order. */
+export function enabledProviders(config: Pick<AuthConfig, "scoretech">): ProviderId[] {
+  return ["github", "orcid", ...(config.scoretech ? (["scoretech"] as const) : [])];
+}
 
 const list = (v: string | undefined) =>
   (v ?? "")
@@ -86,6 +103,26 @@ export function authConfigFromEnv(env: Record<string, string | undefined> = proc
     issuer: orcidIssuer,
   };
 
+  // SCORETech is optional: on only when both credentials are set. A half-set
+  // pair is a mistake (production refuses to start; development warns and
+  // leaves the provider off).
+  let scoretech: AuthConfig["scoretech"];
+  const stId = env.SCORETECH_CLIENT_ID?.trim();
+  const stSecret = env.SCORETECH_CLIENT_SECRET?.trim();
+  const stIssuer = (env.SCORETECH_ISSUER?.trim() || SCORETECH_PRODUCTION).replace(/\/+$/, "");
+  try {
+    if (new URL(stIssuer).protocol !== "https:") problems.push("SCORETECH_ISSUER must use https");
+  } catch {
+    problems.push(`SCORETECH_ISSUER is not a valid URL: ${stIssuer}`);
+  }
+  if (stId && stSecret) {
+    scoretech = { clientId: stId, clientSecret: stSecret, issuer: stIssuer };
+  } else if (stId || stSecret) {
+    const missing = stId ? "SCORETECH_CLIENT_SECRET" : "SCORETECH_CLIENT_ID";
+    if (production) problems.push(`${missing} must be set when ${stId ? "SCORETECH_CLIENT_ID" : "SCORETECH_CLIENT_SECRET"} is`);
+    else if (!quiet) console.warn(`${missing} is not set; SCORETech sign-in is off`);
+  }
+
   // WEB_ORIGINS is for local development (web on :3000, gateway elsewhere).
   // In production everything is same-origin, so only the base URL is trusted.
   const trustedOrigins = [...new Set([baseOrigin, ...(production ? [] : list(env.WEB_ORIGINS))])];
@@ -107,6 +144,7 @@ export function authConfigFromEnv(env: Record<string, string | undefined> = proc
     trustedOrigins,
     github,
     orcid,
+    ...(scoretech ? { scoretech } : {}),
     adminUserIds,
   };
 }

@@ -7,7 +7,7 @@ import { getMigrations } from "better-auth/db/migration";
 import { sql } from "kysely";
 import { createApp } from "../src/app";
 import { createAuth, type AuthConfig, type GatewayAuth } from "../src/auth";
-import { authConfigFromEnv } from "../src/auth/config";
+import { authConfigFromEnv, enabledProviders, SCORETECH_PRODUCTION } from "../src/auth/config";
 import { applyEmailPolicy, assertOAuthEmailPolicy, isPlaceholderEmail, placeholderEmail } from "../src/auth/email-policy";
 import { createTestDatabase, type Database } from "../src/db";
 import { migrateUp } from "../src/db/migrator";
@@ -30,6 +30,10 @@ import {
   unexpected,
   type App,
   BEHIND_PROXY,
+  scoretech,
+  SCORETECH_OIDC,
+  scoretechTokenRequests,
+  type ScoretechIdentity,
 } from "./helpers/providers";
 
 // --- fixtures -----------------------------------------------------------------
@@ -60,6 +64,7 @@ beforeEach(async () => {
   identities.clear();
   unexpected.length = 0;
   upstreamSeen.length = 0;
+  scoretechTokenRequests.length = 0;
   db = createTestDatabase();
   await migrateUp(db);
   app = buildApp();
@@ -142,7 +147,7 @@ describe("Accounts", () => {
     expect(await counts(db)).toEqual({ users: 0, accounts: 0, sessions: 0 });
   });
 
-  test("only GitHub and ORCID are sign-in providers", async () => {
+  test("an unknown provider is refused", async () => {
     const res = await call(app, new Jar(), "POST", "/sign-in/social", { provider: "google", callbackURL: "/" });
     expect(res.status).toBeGreaterThanOrEqual(400);
     expect(await counts(db)).toEqual({ users: 0, accounts: 0, sessions: 0 });
@@ -269,6 +274,147 @@ describe("Account merging on verified email", () => {
   });
 });
 
+// --- SCORETech Identity -------------------------------------------------------------
+
+describe("SCORETech Identity sign-in", () => {
+  test("authorize request: issuer endpoint, client id, openid profile email, PKCE S256, scoretech callback", async () => {
+    scoretech("s1", "f3b1c2d4-0000-4000-8000-000000000001");
+    const { authorize, location } = await oauth(app, new Jar(), "scoretech", "s1");
+    expect(authorize.origin + authorize.pathname).toBe(`${SCORETECH_OIDC}/auth`);
+    expect(authorize.searchParams.get("response_type")).toBe("code");
+    expect(authorize.searchParams.get("client_id")).toBe("qrb-test");
+    expect(authorize.searchParams.get("scope")).toBe("openid profile email");
+    expect(authorize.searchParams.get("code_challenge")).toBeTruthy();
+    expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(authorize.searchParams.get("redirect_uri")).toBe(`${ORIGIN}/api/auth/callback/scoretech`);
+    expect(location).toBe("/done");
+
+    // The token request used HTTP Basic client auth and sent the PKCE verifier.
+    const tokenReq = scoretechTokenRequests.at(-1)!;
+    expect(tokenReq.basic).toBe("qrb-test:scoretech-secret");
+    expect(tokenReq.form.client_secret).toBeUndefined();
+    expect(tokenReq.form.code_verifier).toBeTruthy();
+  });
+
+  test("a sign-in creates a user keyed on sub; the same sub with a new email signs into the same account", async () => {
+    const sub = "f3b1c2d4-0000-4000-8000-000000000002";
+    scoretech("s1", sub, "ana@score.us.es", true);
+    const first = new Jar();
+    await oauth(app, first, "scoretech", "s1");
+    const s = await session(app, first);
+    expect(s!.user).toMatchObject({ email: "ana@score.us.es", emailVerified: true, name: `Member ${sub}` });
+    expect(await accountsOf(db, s!.user.id)).toEqual([{ providerId: "scoretech", accountId: sub }]);
+
+    scoretech("s2", sub, "ana.new@score.us.es", true);
+    const again = new Jar();
+    await oauth(app, again, "scoretech", "s2");
+    expect(await signedInUserId(app, again)).toBe(s!.user.id);
+    expect(await counts(db)).toMatchObject({ users: 1, accounts: 1 });
+  });
+
+  test("name falls back to given + family name, then preferred_username, then a generic label", async () => {
+    const cases: [Partial<ScoretechIdentity>, string][] = [
+      [{ name: undefined, given_name: "Ana", family_name: "Ruiz" }, "Ana Ruiz"],
+      [{ name: "  " }, "m-x1"],
+      [{ name: undefined, preferred_username: undefined }, "SCORETech user"],
+    ];
+    for (const [i, [extra, expected]] of cases.entries()) {
+      scoretech(`n${i}`, `x${i}`, undefined, undefined, extra);
+      const jar = new Jar();
+      await oauth(app, jar, "scoretech", `n${i}`);
+      expect(((await session(app, jar)) as unknown as { user: { name: string } }).user.name).toBe(expected);
+    }
+  });
+
+  test("a forged id_token email is ignored (userinfo is the only source)", async () => {
+    // The fake token endpoint's id_token claims victim@example.org, verified, and another sub.
+    github("g1", 1001, "victim@example.org", true);
+    scoretech("s1", "f3b1c2d4-0000-4000-8000-000000000003");
+    const victim = new Jar();
+    await oauth(app, victim, "github", "g1");
+    const victimId = await signedInUserId(app, victim);
+
+    const jar = new Jar();
+    await oauth(app, jar, "scoretech", "s1");
+    const s = await session(app, jar);
+    expect(s!.user.id).not.toBe(victimId);
+    expect(await accountsOf(db, s!.user.id)).toEqual([{ providerId: "scoretech", accountId: "f3b1c2d4-0000-4000-8000-000000000003" }]);
+  });
+
+  test("an unverified email gets the scoretech placeholder and merges nothing", async () => {
+    github("g1", 1101, "ines@example.org", true);
+    const victim = new Jar();
+    await oauth(app, victim, "github", "g1");
+    const victimId = await signedInUserId(app, victim);
+
+    for (const [code, verified] of [["s1", false], ["s2", undefined], ["s3", "true"]] as const) {
+      const sub = `sub-${code}`;
+      scoretech(code, sub, "ines@example.org", verified);
+      const jar = new Jar();
+      await oauth(app, jar, "scoretech", code);
+      const s = await session(app, jar);
+      expect(s!.user.id).not.toBe(victimId);
+      expect(s!.user.email).toBe(`scoretech-${sub}@users.noreply.invalid`);
+      expect(s!.user.emailVerified).toBe(false);
+    }
+    expect(await accountsOf(db, victimId)).toEqual([{ providerId: "github", accountId: "1101" }]);
+  });
+
+  test("a verified email matching a verified GitHub account links to it", async () => {
+    github("g1", 1201, "jon@example.org", true);
+    scoretech("s1", "f3b1c2d4-0000-4000-8000-000000000004", "Jon@Example.org", true);
+    const gh = new Jar();
+    await oauth(app, gh, "github", "g1");
+    const userId = await signedInUserId(app, gh);
+
+    const jar = new Jar();
+    await oauth(app, jar, "scoretech", "s1");
+    expect(await signedInUserId(app, jar)).toBe(userId);
+    expect(await accountsOf(db, userId)).toEqual([
+      { providerId: "github", accountId: "1201" },
+      { providerId: "scoretech", accountId: "f3b1c2d4-0000-4000-8000-000000000004" },
+    ]);
+    expect((await counts(db)).users).toBe(1);
+  });
+
+  test("invalid_grant at the token endpoint creates nothing and redirects to the error callback", async () => {
+    const { location } = await oauth(app, new Jar(), "scoretech", "unknown-code");
+    expect(location).toStartWith("/oauth-error?error=");
+    expect(await counts(db)).toEqual({ users: 0, accounts: 0, sessions: 0 });
+  });
+
+  test("with SCORETech unconfigured, provider scoretech is refused", async () => {
+    app = buildApp({ ...baseConfig, scoretech: undefined });
+    scoretech("s1", "f3b1c2d4-0000-4000-8000-000000000005");
+    const res = await call(app, new Jar(), "POST", "/sign-in/social", { provider: "scoretech", callbackURL: "/" });
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    const cb = await call(app, new Jar(), "GET", "/callback/scoretech?code=s1&state=x");
+    expect(cb.status === 404 || (cb.status === 302 && (cb.headers.get("location") ?? "").includes("error"))).toBe(true);
+    expect(await counts(db)).toEqual({ users: 0, accounts: 0, sessions: 0 });
+    expect(scoretechTokenRequests).toEqual([]);
+  });
+});
+
+describe("GET /api/auth/providers", () => {
+  const providers = async () => {
+    const res = await app.request(`${ORIGIN}/api/auth/providers`, { headers: { "x-forwarded-for": "198.51.100.200" } });
+    expect(res.status).toBe(200);
+    return res.json();
+  };
+
+  test("SCORETech configured: github, orcid, scoretech, and nothing but ids", async () => {
+    const body = await providers();
+    expect(body).toEqual({ providers: ["github", "orcid", "scoretech"] });
+    expect(JSON.stringify(body)).not.toContain("secret");
+    expect(JSON.stringify(body)).not.toContain(SCORETECH_OIDC.split("/protocol")[0]!);
+  });
+
+  test("SCORETech not configured: github and orcid only", async () => {
+    app = buildApp({ ...baseConfig, scoretech: undefined });
+    expect(await providers()).toEqual({ providers: ["github", "orcid"] });
+  });
+});
+
 // --- Manual account linking -------------------------------------------------------
 
 describe("Manual account linking", () => {
@@ -387,6 +533,40 @@ describe("auth configuration", () => {
       orcid: { issuer: "https://sandbox.orcid.org" },
     });
     expect(authConfigFromEnv({ NODE_ENV: "test", ORCID_ISSUER: "https://orcid.org/" }).orcid.issuer).toBe("https://orcid.org");
+  });
+
+  test("SCORETech is optional, validated as a pair, https only", () => {
+    const full = {
+      NODE_ENV: "production",
+      BETTER_AUTH_SECRET: "x".repeat(40),
+      BETTER_AUTH_URL: "https://qrb.example.org",
+      GITHUB_CLIENT_ID: "a",
+      GITHUB_CLIENT_SECRET: "b",
+      ORCID_CLIENT_ID: "c",
+      ORCID_CLIENT_SECRET: "d",
+    };
+    // Unset: off, and startup succeeds.
+    const off = authConfigFromEnv(full);
+    expect(off.scoretech).toBeUndefined();
+    expect(enabledProviders(off)).toEqual(["github", "orcid"]);
+
+    const on = authConfigFromEnv({ ...full, SCORETECH_CLIENT_ID: "qrb", SCORETECH_CLIENT_SECRET: "s3cret" });
+    expect(on.scoretech).toEqual({ clientId: "qrb", clientSecret: "s3cret", issuer: SCORETECH_PRODUCTION });
+    expect(enabledProviders(on)).toEqual(["github", "orcid", "scoretech"]);
+
+    // Half-set in production: refuses to start, naming the missing variable.
+    expect(() => authConfigFromEnv({ ...full, SCORETECH_CLIENT_ID: "qrb" })).toThrow("SCORETECH_CLIENT_SECRET must be set");
+    expect(() => authConfigFromEnv({ ...full, SCORETECH_CLIENT_SECRET: "s3cret" })).toThrow("SCORETECH_CLIENT_ID must be set");
+    // Half-set in development: provider off, no throw.
+    expect(authConfigFromEnv({ NODE_ENV: "test", SCORETECH_CLIENT_ID: "qrb" }).scoretech).toBeUndefined();
+
+    // Issuer override: https only, trailing slash stripped.
+    const creds = { SCORETECH_CLIENT_ID: "qrb", SCORETECH_CLIENT_SECRET: "s3cret" };
+    expect(() => authConfigFromEnv({ ...full, ...creds, SCORETECH_ISSUER: "http://idp.example.org/realms/x" })).toThrow("SCORETECH_ISSUER must use https");
+    expect(() => authConfigFromEnv({ NODE_ENV: "test", ...creds, SCORETECH_ISSUER: "http://idp.example.org/realms/x" })).toThrow("https");
+    expect(authConfigFromEnv({ NODE_ENV: "test", ...creds, SCORETECH_ISSUER: "https://idp.example.org/realms/x/" }).scoretech!.issuer).toBe(
+      "https://idp.example.org/realms/x",
+    );
   });
 
   test("email policy keeps only strictly verified emails; validateUserInfo rejects anything else", () => {
