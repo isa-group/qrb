@@ -26,7 +26,7 @@ import { Activity, UsageChart } from "./activity";
 import { Avatar } from "./user-status";
 import styles from "./account.module.css";
 
-const PROVIDER_NAME: Record<string, string> = { github: "GitHub", orcid: "ORCID" };
+const PROVIDER_NAME: Record<string, string> = { github: "GitHub", orcid: "ORCID", scoretech: "SCORETech" };
 
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
@@ -371,7 +371,8 @@ export function Account() {
     );
 
   const { user } = account;
-  const via = providers.map((p) => PROVIDER_NAME[p] ?? p).join(" and ");
+  const names = providers.map((p) => PROVIDER_NAME[p] ?? p);
+  const via = names.length > 2 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join(" and ");
 
   return (
     <div className={styles.page}>

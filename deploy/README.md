@@ -16,6 +16,17 @@ internet ─ 80/443 ─ proxy (Caddy, your cert) ─ gateway:3001 ─┬─ /   
 4. **OAuth apps** with these callbacks:
    - GitHub: `https://<host>/api/auth/callback/github`
    - ORCID: `https://<host>/api/auth/callback/orcid`
+   - SCORETech Identity (optional, see below): `https://<host>/api/auth/callback/scoretech`
+
+### SCORETech Identity sign-in (optional)
+
+"Continue with SCORETech" appears on `/signin` only when `SCORETECH_CLIENT_ID` and `SCORETECH_CLIENT_SECRET` are both set; with neither, the gateway starts without it. Setting only one of them stops the gateway from starting.
+
+- **Client:** the SCORE team registers a confidential client by hand, one per origin. Send them the callback `https://<host>/api/auth/callback/scoretech`. It must match exactly (scheme, host, path, no trailing slash), or Keycloak refuses the sign-in.
+- **Issuer:** `SCORETECH_ISSUER` defaults to `https://identity.score.us.es/identity/auth/realms/score` and must be https. If SCORETech moves host, change only this variable.
+- **Enable:** set the two variables in `.env`, then `docker compose up -d gateway`. No database migration is needed. `curl -s https://<host>/api/auth/providers` then lists `scoretech`.
+- **Rollback:** unset both variables and restart the gateway. Accounts whose only sign-in is SCORETech keep their data, keys and history but cannot sign in until it is enabled again (accounts that also linked GitHub or ORCID are unaffected).
+- Signing out of QRB does not end the SCORETech session, so on a shared machine the next "Continue with SCORETech" may sign in without a password prompt.
 
 ## Deploy
 
@@ -60,7 +71,7 @@ Check that nothing leaked: `curl -s -o /dev/null -w '%{http_code}' https://<host
 
 ## Admin page
 
-`https://<host>/admin` is for maintainers: accounts (search, bans, API keys, sessions, per-account quotas, roles), usage, catalog freshness and an audit log of every change. It needs a GitHub or ORCID sign-in with the admin role; everyone else gets "Not available", and the admin API answers 404.
+`https://<host>/admin` is for maintainers: accounts (search, bans, API keys, sessions, per-account quotas, roles), usage, catalog freshness and an audit log of every change. It needs a GitHub, ORCID or SCORETech sign-in with the admin role; everyone else gets "Not available", and the admin API answers 404.
 
 1. Sign in on the site once, then find your user id:
    `docker compose exec postgres psql -U qrb -d qrb -c 'SELECT id, name, email FROM "user"'`

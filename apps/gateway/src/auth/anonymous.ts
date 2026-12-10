@@ -9,7 +9,7 @@
  * reset it. Nothing is written to the auth tables: no user, no session, no
  * cookie.
  *
- * Signing in (GitHub or ORCID) and creating an API key gives a caller its own
+ * Signing in (GitHub, ORCID or SCORETech) and creating an API key gives a caller its own
  * `signed_in` budget.
  */
 import type { Context, MiddlewareHandler, Next } from "hono";

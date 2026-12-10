@@ -5,13 +5,18 @@ import { useEffect, useSyncExternalStore } from "react";
 import { API_BASE_URL } from "./api/client";
 
 /**
- * Accounts live on the gateway (apps/gateway): sign-in with GitHub or ORCID (Better Auth, under
- * `<API>/auth/*`), one API key per account (`<API>/keys`) and the caller's daily budget
+ * Accounts live on the gateway (apps/gateway): sign-in with GitHub, ORCID or, when the gateway has
+ * it configured, SCORETech Identity (Better Auth, under `<API>/auth/*`; the enabled list is
+ * `<API>/auth/providers`), one API key per account (`<API>/keys`) and the caller's daily budget
  * (`<API>/usage`). Every call sends the session cookie. Talking to the Python API directly (local
  * development without the gateway), none of this exists and the account UI hides itself.
  */
 
-export type Provider = "github" | "orcid";
+export type Provider = "github" | "orcid" | "scoretech";
+
+const KNOWN_PROVIDERS: readonly Provider[] = ["github", "orcid", "scoretech"];
+/** What a gateway without `/auth/providers` (or an unreachable one) offers. */
+export const DEFAULT_PROVIDERS: readonly Provider[] = ["github", "orcid"];
 
 export interface AccountUser {
   id: string;
@@ -215,6 +220,21 @@ export async function signIn(provider: Provider, returnTo = "/account"): Promise
     body: JSON.stringify({ provider, callbackURL: `${origin}${returnTo}`, errorCallbackURL: `${origin}/signin`, disableRedirect: true }),
   });
   window.location.assign(url);
+}
+
+/**
+ * The sign-in providers the gateway has enabled, in display order. Falls back to GitHub and ORCID
+ * on any error, so an older gateway (no route) or a failed call still shows the usual buttons.
+ */
+export async function getProviders(): Promise<Provider[]> {
+  try {
+    const { providers } = await call<{ providers?: unknown }>("/auth/providers", { cache: "no-store" });
+    if (!Array.isArray(providers)) return [...DEFAULT_PROVIDERS];
+    const known = providers.filter((p): p is Provider => KNOWN_PROVIDERS.includes(p as Provider));
+    return known.length ? known : [...DEFAULT_PROVIDERS];
+  } catch {
+    return [...DEFAULT_PROVIDERS];
+  }
 }
 
 export async function signOut(): Promise<void> {

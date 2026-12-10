@@ -1,9 +1,9 @@
 /**
- * Better Auth for the gateway: GitHub and ORCID sign-in only, sessions in
- * Postgres, mounted at `/api/auth/*`.
+ * Better Auth for the gateway: GitHub, ORCID and (when configured) SCORETech
+ * Identity sign-in only, sessions in Postgres, mounted at `/api/auth/*`.
  *
  * Plugin set MUST match `src/db/auth-schema.ts` (the committed schema):
- * generic OAuth (ORCID) and API key. There are no anonymous accounts: callers
+ * generic OAuth (ORCID, SCORETech), API key and admin. There are no anonymous accounts: callers
  * without a session or key are identified by IP (`./anonymous.ts`).
  */
 import { betterAuth, type BetterAuthOptions } from "better-auth";
@@ -16,15 +16,14 @@ import { API_KEY_DISABLED_PATHS, apiKeyPlugin, deleteKeysOfUser } from "./api-ke
 import { deleteActivityOfUser } from "../activity";
 import { deleteQuotaOverrideOfUser } from "../limits/override";
 import { CLIENT_IP_HEADER } from "../client-ip";
-import type { AuthConfig } from "./config";
+import { enabledProviders, type AuthConfig, type ProviderId } from "./config";
 import { applyEmailPolicy, assertOAuthEmailPolicy } from "./email-policy";
 
-export { authConfigFromEnv, type AuthConfig } from "./config";
+export { authConfigFromEnv, enabledProviders, type AuthConfig, type ProviderId } from "./config";
 export { identifyByIp, hasApiKey, API_KEY_HEADER } from "./anonymous";
 export { withApiKey, keyRoutes, KEYS_PATH } from "./api-keys";
 
 export const AUTH_BASE_PATH = "/api/auth";
-export const PROVIDERS = ["github", "orcid"] as const;
 
 /**
  * Email/password and email-verification routes. Email/password is disabled
@@ -127,6 +126,64 @@ function orcidConfig(cfg: AuthConfig["orcid"]) {
   };
 }
 
+interface ScoretechUserInfo {
+  sub?: unknown;
+  name?: unknown;
+  given_name?: unknown;
+  family_name?: unknown;
+  preferred_username?: unknown;
+  email?: unknown;
+  email_verified?: unknown;
+}
+
+/**
+ * SCORETech Identity (Keycloak realm) through generic OAuth with explicit
+ * endpoints in Keycloak's fixed layout, so there is no discovery fetch and a
+ * SCORETech outage only affects SCORETech sign-ins. Confidential client:
+ * authorization code with PKCE (S256), client secret in HTTP Basic.
+ *
+ * As for ORCID, identity comes from the userinfo endpoint (TLS to the issuer,
+ * with the access token); the `id_token` is ignored. The account is keyed on
+ * `sub` only, and the email passes through the email policy.
+ */
+function scoretechConfig(cfg: NonNullable<AuthConfig["scoretech"]>) {
+  const oidc = `${cfg.issuer}/protocol/openid-connect`;
+  const userInfoUrl = `${oidc}/userinfo`;
+  return {
+    providerId: "scoretech",
+    name: "SCORETech",
+    clientId: cfg.clientId,
+    clientSecret: cfg.clientSecret,
+    authorizationUrl: `${oidc}/auth`,
+    tokenUrl: `${oidc}/token`,
+    userInfoUrl,
+    scopes: ["openid", "profile", "email"],
+    pkce: true,
+    authentication: "basic" as const,
+    async getUserInfo(tokens: { accessToken?: string }) {
+      if (!tokens.accessToken) return null;
+      const res = await fetch(userInfoUrl, {
+        headers: { authorization: `Bearer ${tokens.accessToken}`, accept: "application/json" },
+      });
+      if (!res.ok) return null;
+      const info = (await res.json().catch(() => null)) as ScoretechUserInfo | null;
+      if (!info || typeof info.sub !== "string" || !info.sub.trim()) return null;
+      const sub = info.sub;
+      const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+      const name =
+        str(info.name) ??
+        ([str(info.given_name), str(info.family_name)].filter(Boolean).join(" ") ||
+          str(info.preferred_username) ||
+          "SCORETech user");
+      return {
+        id: sub,
+        name,
+        ...applyEmailPolicy("scoretech", sub, info.email, info.email_verified),
+      };
+    },
+  };
+}
+
 /**
  * GitHub with Better Auth's built-in provider, wrapped so its user info goes
  * through the email policy. The built-in provider reports `emailVerified`
@@ -158,6 +215,7 @@ export interface CreateAuthOptions {
 }
 
 export function createAuth(db: Database, config: AuthConfig, opts: CreateAuthOptions = {}) {
+  const providers = enabledProviders(config);
   const options = {
     appName: "QRB",
     baseURL: config.baseURL,
@@ -197,7 +255,7 @@ export function createAuth(db: Database, config: AuthConfig, opts: CreateAuthOpt
         // verified email (ORCID usually). Safe only because every OAuth email
         // reaching Better Auth is either verified or a per-account placeholder,
         // so an automatic merge can only happen on a verified email.
-        trustedProviders: [...PROVIDERS],
+        trustedProviders: providers,
         // Manual linking: the linked provider's email need not equal the
         // session user's (ORCID gives a placeholder).
         allowDifferentEmails: true,
@@ -227,7 +285,9 @@ export function createAuth(db: Database, config: AuthConfig, opts: CreateAuthOpt
     },
 
     plugins: [
-      genericOAuth({ config: [orcidConfig(config.orcid)] }),
+      genericOAuth({
+        config: [orcidConfig(config.orcid), ...(config.scoretech ? [scoretechConfig(config.scoretech)] : [])],
+      }),
       apiKeyPlugin(),
       // Adds user.role / banned and blocks sign-in of banned users (revoking their sessions on
       // ban). Its routes are disabled (ADMIN_DISABLED_PATHS); see ../admin.ts.
@@ -256,6 +316,20 @@ export function authGetter(source: AuthSource): () => Promise<GatewayAuth> {
       throw e;
     });
     return pending;
+  };
+}
+
+/**
+ * Handler for `GET /api/auth/providers`: the enabled sign-in providers, in
+ * display order, read from the auth instance (its trusted providers are
+ * `enabledProviders(config)`), so the list cannot drift from what Better Auth
+ * accepts. Only ids: no client ids, secrets or issuer URLs.
+ */
+export function providersHandler(getAuth: () => Promise<GatewayAuth>) {
+  return async (c: Context<GatewayEnv>) => {
+    const trusted = (await getAuth()).options.account?.accountLinking?.trustedProviders;
+    const providers = (Array.isArray(trusted) ? trusted : []) as ProviderId[];
+    return c.json({ providers });
   };
 }
 
